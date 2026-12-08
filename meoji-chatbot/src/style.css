@@ -1,0 +1,69 @@
+body {
+  margin: 0;
+  background: white;
+  color: #25211f;
+  font-family: "Noto Sans KR", "맑은 고딕", system-ui, sans-serif;
+}
+.demo { display: grid; grid-template-columns: 52.3% 1fr; min-height: 100dvh; }
+.intro {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  background: #f0562c;
+  color: white;
+}
+/* The team login screen uses a staggered three-column collage. */
+.poster-window { position: absolute; z-index: -2; inset: 0; overflow: hidden; }
+.poster-grid {
+  position: absolute; inset: -13% -10% auto -10%; display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
+  transform: rotate(-8deg);
+}
+.poster-column { display: grid; align-content: start; gap: 14px; }
+.poster-column:nth-child(2) { transform: translateY(-8%); }
+.poster-column:nth-child(3) { transform: translateY(-3%); }
+.poster-tile {
+  position: relative; overflow: hidden; border-radius: 14px; aspect-ratio: 0.75;
+  background: linear-gradient(156deg, #9c2d14, #f7a04b);
+  box-shadow: 0 8px 24px #0003;
+}
+.poster-column:nth-child(2) .poster-tile { background: linear-gradient(156deg, #7a2257, #e87a9a); }
+.poster-column:nth-child(3) .poster-tile { background: linear-gradient(156deg, #1c2147, #5b3c8c); }
+.poster-tile img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+.poster-caption {
+  position: absolute; inset: 0; padding: 14px;
+  background: linear-gradient(#0007, transparent 70%);
+}
+.poster-caption strong { display: block; margin-top: 3px; }
+.intro::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 24%, #bc361c 90%);
+}
+.intro-copy { padding: clamp(26px, 4vw, 76px); }
+.brand { font-size: 34px; font-weight: 950; letter-spacing: -.085em; line-height: 1; }
+.intro h1 { font-size: clamp(32px, 4.1vw, 72px); letter-spacing: -.065em; line-height: 1.18; margin: 24px 0 12px; }
+.intro p { margin: 0; font-size: clamp(13px, 1.5vw, 22px); }
+#chat { display: grid; place-items: center; padding: 32px clamp(20px, 4vw, 72px); min-width: 0; }
+.chat-shell { width: min(100%, 580px); }
+.chat-brand { display: block; color: #f0562c; margin-bottom: 18px; }
+#chat .mj-chat { color: #25211f; }
+#chat .mj-panel { height: clamp(480px, 76dvh, 760px); border-color: #eee6e2; background: white; box-shadow: 0 12px 40px #49271b0b; }
+#chat .mj-chat button { color: #76341f; border-color: #eadbd4; }
+#chat .mj-panel form button { background: #bd3919 !important; color: white !important; }
+#chat .mj-status, #chat .mj-question { background: #fff0e8; }
+#chat .mj-context, #chat .mj-card, #chat .mj-panel input { border-color: #eee2db; }
+#chat .mj-context, #chat .mj-welcome p, #chat .mj-card small, #chat .mj-panel footer { color: #64534b; }
+#chat .mj-welcome > span, #chat .mj-reasons, #chat .mj-actions a { color: #a83920; }
+#chat .mj-panel input { background: #fffaf7; }
+@media (max-width: 760px) {
+  .demo { grid-template-columns: 1fr; }
+  .intro { min-height: 255px; }
+  .intro h1 { margin-top: 14px; }
+  #chat { padding: 22px 16px; }
+  #chat .mj-panel { min-height: 460px; }
+}

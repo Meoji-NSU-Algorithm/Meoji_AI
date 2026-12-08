@@ -1,0 +1,256 @@
+diff --git a/src/layout/Layout.tsx b/src/layout/Layout.tsx
+index 8a7eb2e..95fdee5 100644
+--- a/src/layout/Layout.tsx
++++ b/src/layout/Layout.tsx
+@@ -1,3 +1,6 @@
++import { ServiceChat } from '../service/ServiceChat'
++import { createMeojiChatApi } from '../service/api'
++import { api } from '../api/client'
+ import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+ import { useEffect } from 'react'
+ import { Footer, Header } from '../components'
+@@ -6,6 +9,8 @@ import { useBookmarkToggle } from '../lib/useBookmarkToggle'
+ import type { EventCard } from '../api/types'
+ import { LoginPromptModal } from './LoginPromptModal'
+ 
++const chatApi = createMeojiChatApi(api)
++
+ function activeTab(pathname: string) {
+   if (pathname === '/' || pathname === '/my/withdraw/done') return 'home'
+   if (['/events', '/calendar', '/map'].some((p) => pathname.startsWith(p))) return 'events'
+@@ -43,6 +48,7 @@ export default function Layout() {
+         <Outlet />
+       </main>
+       <Footer />
++      {isLoggedIn && user && <ServiceChat key={user.id} floating api={chatApi} onEvent={(id) => navigate(`/events/${encodeURIComponent(id)}`)} />}
+       <LoginPromptModal open={isLoginPromptOpen} onClose={closeLoginPrompt} />
+     </>
+   )
+diff --git a/src/service/ChatParts.tsx b/src/service/ChatParts.tsx
+new file mode 100644
+index 0000000..22296e9
+--- /dev/null
++++ b/src/service/ChatParts.tsx
+@@ -0,0 +1,59 @@
++import type { RefObject } from 'react';
++import type { Reply, Status } from './types';
++
++export function EventCards({ reply, onEvent }: { reply: Reply; onEvent?: (id: string) => void }) {
++  return reply.recommendations.map(({ event, reasons }, index) => {
++    const officialUrl = /^https?:\/\//i.test(event.homepage_url) ? event.homepage_url : undefined;
++    const price = event.is_free === true ? '무료'
++      : event.price !== null ? `${event.price.toLocaleString()}원부터` : '요금 확인 필요';
++    return (
++      <article key={event.id} className="mj-card">
++        <small>{index + 1} · {event.category || '행사'} · {event.area}</small>
++        <h3>{event.title}</h3>
++        <p>{event.start_date} ~ {event.end_date}</p>
++        <p>{event.venue || '장소 확인 필요'}</p>
++        <strong>{price}</strong>
++        <p className="mj-reasons">{reasons.join(' · ')}</p>
++        <details>
++          <summary>등록 정보 자세히</summary>
++          <p>{event.description || '등록된 소개가 없습니다.'}</p>
++          <p>{event.address}</p>
++          <p>{event.fee_text}</p>
++          <small>출처: {event.source} {event.updated_at && `· 갱신 ${event.updated_at}`}</small>
++        </details>
++        <div className="mj-actions">
++          {onEvent && <button onClick={() => onEvent(event.id)}>행사 상세 보기 ↗</button>}
++          {officialUrl && <a href={officialUrl} target="_blank" rel="noopener noreferrer">공식 안내 ↗</a>}
++        </div>
++      </article>
++    );
++  });
++}
++
++export function ConnectionStatus({ status, loading, busy, reload }: {
++  status: Status | null; loading: boolean; busy: boolean; reload: () => void;
++}) {
++  const text = loading ? '서비스 연결 중'
++    : status?.ready ? `행사 DB 연결 · 진행 중·예정 ${status.event_count.toLocaleString()}개`
++    : status ? '현재 조회 가능한 행사가 없습니다' : '서버 연결 확인 필요';
++  return (
++    <div className="mj-status">
++      <span className={status?.ready ? 'ready' : ''} />{text}
++      <button disabled={busy || loading} onClick={reload}>새로고침</button>
++    </div>
++  );
++}
++
++export function ChatInput({ value, disabled, field, setValue, send }: {
++  value: string; disabled: boolean; field: RefObject<HTMLInputElement | null>;
++  setValue: (value: string) => void; send: () => void;
++}) {
++  return (
++    <form onSubmit={event => { event.preventDefault(); send(); }}>
++      <label htmlFor="mj-question" className="mj-sr">행사 질문</label>
++      <input ref={field} id="mj-question" disabled={disabled} maxLength={500} value={value}
++        onChange={event => setValue(event.target.value)} placeholder="천안에서 이번 주말에 볼 공연 찾아줘" />
++      <button disabled={disabled || !value.trim()}>보내기 ↑</button>
++    </form>
++  );
++}
+diff --git a/src/service/ServiceChat.test.tsx b/src/service/ServiceChat.test.tsx
+new file mode 100644
+index 0000000..30dca30
+--- /dev/null
++++ b/src/service/ServiceChat.test.tsx
+@@ -0,0 +1,19 @@
++// @vitest-environment jsdom
++import { afterEach, expect, it, vi } from 'vitest';
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { ServiceChat } from './ServiceChat';
++import type { ChatApi, History, Reply } from './types';
++afterEach(cleanup);
++const reply:Reply={message:'등록 정보입니다.',context:{area:'천안'},recommendations:[],total:0,as_of:'2026-11-16T10:00:00+09:00',engine:'grounded-rules'};
++function mockApi(){let h:History={context:{},version:0,exchanges:[]};return {history:vi.fn(async()=>h),status:vi.fn(async()=>({ready:true,event_count:1,engine:'grounded-rules',source:'meoji-db'})),send:vi.fn(async(text:string)=>{h={context:reply.context,version:1,exchanges:[{question:text,response:reply}]};return reply;}),clear:vi.fn(async()=>{h={context:{},version:2,exchanges:[]};})} satisfies ChatApi;}
++it('server-backed send, history and deletion',async()=>{const api=mockApi();render(<ServiceChat api={api}/>);await screen.findByText(/행사 DB 연결/);fireEvent.change(screen.getByLabelText('행사 질문'),{target:{value:'천안 추천'}});fireEvent.click(screen.getByText('보내기 ↑'));await screen.findByText('등록 정보입니다.');expect(api.send).toHaveBeenCalledWith('천안 추천',expect.any(String));fireEvent.click(screen.getByText('대화 삭제'));await waitFor(()=>expect(screen.queryByText('등록 정보입니다.')).toBeNull());expect(api.clear).toHaveBeenCalledOnce();});
++it('retry preserves request ID and input',async()=>{const api=mockApi();api.send.mockRejectedValueOnce(new Error('일시적 오류'));render(<ServiceChat api={api}/>);await screen.findByText(/행사 DB 연결/);fireEvent.change(screen.getByLabelText('행사 질문'),{target:{value:'무료 추천'}});fireEvent.click(screen.getByText('보내기 ↑'));await screen.findByRole('alert');expect((screen.getByLabelText('행사 질문') as HTMLInputElement).value).toBe('무료 추천');fireEvent.click(screen.getByText('보내기 ↑'));await screen.findByText('등록 정보입니다.');expect(api.send.mock.calls[0]).toEqual(api.send.mock.calls[1]);});
++it('does not fabricate events when catalog is empty',async()=>{const api=mockApi();api.status.mockResolvedValue({ready:false,event_count:0,engine:'grounded-rules',source:'imported-catalog'});render(<ServiceChat api={api}/>);await screen.findByText('현재 조회 가능한 행사가 없습니다');expect(screen.queryAllByRole('article')).toHaveLength(0);});
++it('restores history while catalog status is still pending', async () => {
++ const api = mockApi();
++ api.status.mockImplementation(() => new Promise(() => {}));
++ api.history.mockResolvedValue({version:1,context:reply.context,exchanges:[{question:'이전 질문',response:reply}]});
++ render(<ServiceChat api={api}/>);
++ await screen.findByText('이전 질문');
++ expect(api.status).toHaveBeenCalled();
++});
+diff --git a/src/service/ServiceChat.tsx b/src/service/ServiceChat.tsx
+new file mode 100644
+index 0000000..179fa61
+--- /dev/null
++++ b/src/service/ServiceChat.tsx
+@@ -0,0 +1,71 @@
++import { useEffect, useRef, useState } from 'react';
++import type { ChatApi, History, Status } from './types';
++import { standaloneApi } from './api';
++import './service.css';
++import { EventCards, ConnectionStatus, ChatInput } from './ChatParts';
++
++const empty = ():History=>({context:{},version:0,exchanges:[]});
++
++export function ServiceChat({api=standaloneApi,floating=false,onEvent}:{api?:ChatApi;floating?:boolean;onEvent?:(id:string)=>void}) {
++ const [open,setOpen]=useState(!floating), [history,setHistory]=useState<History>(empty), [status,setStatus]=useState<Status|null>(null);
++ const [input,setInput]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
++ const lock=useRef(false), retry=useRef<{text:string;id:string}|null>(null), bottom=useRef<HTMLDivElement>(null), field=useRef<HTMLInputElement>(null);
++ const generation=useRef(0);
++ function load(epoch: number) {
++  const isCurrent = () => epoch === generation.current;
++  const reportError = (error: unknown) => {
++   if (isCurrent()) setError(error instanceof Error ? error.message : '연결 오류');
++  };
++  void api.history()
++   .then(records => { if (isCurrent()) setHistory(records); })
++   .catch(reportError)
++   .finally(() => { if (isCurrent()) setLoading(false); });
++  void api.status()
++   .then(catalog => { if (isCurrent()) setStatus(catalog); })
++   .catch(error => {
++    if (isCurrent()) setStatus(null);
++    reportError(error);
++   });
++ }
++ useEffect(() => {
++  const epoch = ++generation.current;
++  setLoading(true); setHistory(empty()); setStatus(null); setError('');
++  load(epoch);
++  return () => { generation.current++; };
++ }, [api]);
++ useEffect(()=>{bottom.current?.scrollIntoView?.({block:'nearest',behavior:'smooth'});},[history,busy]);
++ useEffect(()=>{if(open)field.current?.focus();},[open]);
++ function reload() {
++  if (lock.current) return;
++  setLoading(true); setError('');
++  load(++generation.current);
++ }
++ async function send(text=input){
++  text=text.trim();if(!text||lock.current||loading)return;
++  lock.current=true;setBusy(true);setError('');const epoch=generation.current;
++  const attempt=retry.current?.text===text?retry.current:{text,id:crypto.randomUUID()};retry.current=attempt;
++  try { const reply=await api.send(text,attempt.id);if(epoch!==generation.current)return;
++   // Reload authoritative server history, including idempotent retry responses.
++   const next=await api.history();if(epoch!==generation.current)return;
++   setHistory(next);setInput('');retry.current=null;setStatus(s=>s?{...s,ready:s.ready||reply.total>0}:s);
++  }catch(e){if(epoch===generation.current){setError(e instanceof Error?e.message:'응답을 받지 못했어요. 다시 보내 주세요.');setInput(text);}}
++  finally{lock.current=false;setBusy(false);}
++ }
++ async function clear(){if(lock.current||loading)return;lock.current=true;setBusy(true);setError('');try{await api.clear();setHistory(empty());retry.current=null;setInput('');}catch(e){setError(e instanceof Error?e.message:'삭제하지 못했어요.');}finally{lock.current=false;setBusy(false);}}
++ const c=history.context;
++ return <div className={`mj-chat ${floating?'mj-floating':''}`}>
++ {floating&&<button className="mj-launch" aria-expanded={open} aria-controls="mj-chat-panel" onClick={()=>setOpen(!open)}>{open?'머지 닫기':'머지에게 물어보기 ↗'}</button>}
++ {open&&<section id="mj-chat-panel" className="mj-panel" aria-label="머지 행사 안내" onKeyDown={e=>{if(e.key==='Escape'&&floating)setOpen(false);}}>
++ <header><div><small>MEOJI · EVENT CONCIERGE</small><h2>어떤 하루를 찾고 있나요?</h2></div><button disabled={busy||loading} onClick={()=>void clear()} title="저장된 대화와 취향을 삭제합니다">대화 삭제</button></header>
++ <ConnectionStatus status={status} loading={loading} busy={busy} reload={() => void reload()} />
++ <div className="mj-context">{[...(c.areas || (c.area ? [c.area] : [])),c.category,c.exclude_category?`${c.exclude_category} 제외`:null,c.max_price!==undefined?`${c.max_price.toLocaleString()}원 이하`:null,c.indoor!==undefined?(c.indoor?'실내':'야외'):null,c.from?`${c.from} ~ ${c.to}`:null,...(c.preferences||[]),c.use_bookmarks?'찜 기반':null].filter(Boolean).join(' · ')||'지역, 날짜, 취향을 알려 주세요.'}</div>
++ <div className="mj-log" role="log" aria-live="polite" aria-busy={busy}>
++ {!history.exchanges.length&&<div className="mj-welcome"><span>✳</span><h3>좋아하는 것에서 시작해요.</h3><p>등록된 행사 정보에서 조건에 맞는 선택지를 찾아드려요. “무료만”, “다른 행사”, “1번 자세히”로 이어서 물어보세요.</p>{status&&!status.ready&&<p className="mj-empty">행사 수집 데이터가 연결되면 추천이 가능합니다. 가상의 행사로 대체하지 않습니다.</p>}</div>}
++ {history.exchanges.map((exchange,i)=><div key={i}><p className="mj-question">{exchange.question}</p><div className="mj-answer"><small>머지</small><p>{exchange.response.message}</p>{exchange.response.notice&&<p className="mj-empty">{exchange.response.notice}</p>}{<EventCards reply={exchange.response} onEvent={onEvent} />}<small className="mj-time">조회 {exchange.response.as_of.slice(0,16).replace('T',' ')}</small></div></div>)}
++ {busy&&<p>요청을 처리하고 있어요…</p>}<div ref={bottom}/></div>
++ <div className="mj-prompts">{['천안 이번 주말 추천','무료만','데이트 추천','다른 행사','가격 무관'].map(t=><button disabled={busy||loading} key={t} onClick={()=>void send(t)}>{t}</button>)}</div>
++ {error&&<p role="alert" className="mj-error">{error}</p>}
++ <ChatInput value={input} disabled={busy || loading} field={field} setValue={setInput} send={() => void send()} />
++ <footer>대화는 서버에 최근 30회 저장됩니다. 30일 지난 기록은 조회되지 않으며, 대화 삭제로 바로 지울 수 있어요.<br/>조건·태그 기반 추천이며, 요금과 일정은 공식 안내를 확인해 주세요.</footer>
++ </section>}</div>;
++}
+diff --git a/src/service/api.test.ts b/src/service/api.test.ts
+new file mode 100644
+index 0000000..2d429f6
+--- /dev/null
++++ b/src/service/api.test.ts
+@@ -0,0 +1,3 @@
++import { expect, it, vi } from 'vitest';
++import {createMeojiChatApi} from './api';
++it('reuses authenticated Meoji client with server-side context',async()=>{const client={get:vi.fn(),post:vi.fn(),delete:vi.fn()};const api=createMeojiChatApi(client);await api.send('추천','request-123456789');expect(client.post).toHaveBeenCalledWith('/chat',{message:'추천',request_id:'request-123456789'});await api.history();expect(client.get).toHaveBeenCalledWith('/chat/history');await api.clear();expect(client.delete).toHaveBeenCalledWith('/chat/history');});
+diff --git a/src/service/api.ts b/src/service/api.ts
+new file mode 100644
+index 0000000..d077d73
+--- /dev/null
++++ b/src/service/api.ts
+@@ -0,0 +1,27 @@
++import type { ChatApi, History, Reply, Status } from './types';
++
++async function request<T>(path:string, method='GET', body?:unknown):Promise<T> {
++  const controller = new AbortController();
++  const timer = window.setTimeout(()=>controller.abort(),15000);
++  try {
++    const response=await fetch(`/api/chat${path}`,{method,credentials:'same-origin',signal:controller.signal,
++      headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});
++    const payload=await response.json().catch(()=>null);
++    if(!response.ok||payload?.success!==true) throw new Error(payload?.message||'서버에 연결하지 못했습니다. 서버 실행 상태를 확인해 주세요.');
++    return payload.data as T;
++  } catch(e) {
++    if(e instanceof Error && e.name==='AbortError') throw new Error('응답 시간이 초과됐어요. 다시 보내면 같은 요청을 중복 저장하지 않습니다.');
++    throw e;
++  } finally { window.clearTimeout(timer); }
++}
++export const standaloneApi:ChatApi = {
++  history:()=>request<History>('/history'), status:()=>request<Status>('/status'),
++  send:(message,request_id)=>request<Reply>('','POST',{message,request_id}),clear:()=>request('/history','DELETE'),
++};
++
++// Uses the existing Meoji API client: JWT, refresh and envelope parsing are not duplicated.
++interface ExistingApi { get<T>(path:string):Promise<T>; post<T>(path:string,body?:unknown):Promise<T>; delete<T>(path:string):Promise<T> }
++export function createMeojiChatApi(api:ExistingApi):ChatApi {
++  return {history:()=>api.get<History>('/chat/history'),status:()=>api.get<Status>('/chat/status'),
++    send:(message,request_id)=>api.post<Reply>('/chat',{message,request_id}),clear:()=>api.delete('/chat/history')};
++}
+diff --git a/src/service/service.css b/src/service/service.css
+new file mode 100644
+index 0000000..028128d
+--- /dev/null
++++ b/src/service/service.css
+@@ -0,0 +1 @@
++.mj-chat{font:14px/1.6 "맑은 고딕",sans-serif;color:#223f34}.mj-chat *{box-sizing:border-box}.mj-chat button,.mj-chat input{font:inherit}.mj-chat button{cursor:pointer;border:1px solid #d6dfd6;border-radius:18px;background:white;color:#335541;padding:7px 12px}.mj-chat button:disabled{opacity:.45;cursor:default}.mj-chat :focus-visible{outline:3px solid #b78134;outline-offset:2px}.mj-panel{height:min(820px,92dvh);min-height:450px;display:flex;flex-direction:column;overflow:hidden;border:1px solid #d8dfd4;border-radius:24px;background:#fffefb;box-shadow:0 20px 60px #20382f12}.mj-panel header{display:flex;justify-content:space-between;align-items:center;padding:22px;gap:12px}.mj-panel header small{font-size:10px;letter-spacing:1.5px}.mj-panel h2{font-size:21px;margin:5px 0}.mj-panel header button{font-size:11px;white-space:nowrap}.mj-status{display:flex;align-items:center;gap:7px;font-size:11px;background:#f0f3eb;padding:8px 18px}.mj-status span{width:7px;height:7px;border-radius:50%;background:#b89455;flex-shrink:0}.mj-status span.ready{background:#49895b}.mj-status button{font-size:10px;margin-left:auto;padding:3px 8px}.mj-context{font-size:11px;padding:10px 18px;color:#657760;border-bottom:1px solid #edf0e7}.mj-log{flex:1;min-height:0;overflow:auto;padding:22px}.mj-welcome{padding:25px 5px}.mj-welcome>span{font-size:40px;color:#8a9e6b}.mj-welcome h3{font-size:23px;font-weight:500;margin:10px 0}.mj-welcome p{color:#75816f;font-size:13px}.mj-empty{border-left:3px solid #b89455;padding-left:12px}.mj-question{margin:15px 0 20px auto;border-radius:16px 16px 3px 16px;background:#e9efdf;width:fit-content;max-width:90%;padding:10px 15px;white-space:pre-wrap;overflow-wrap:anywhere}.mj-answer>small{color:#6e805e;font-size:11px}.mj-answer>p{margin-top:5px;white-space:pre-line;overflow-wrap:anywhere}.mj-card{border:1px solid #e0e6da;border-radius:14px;padding:15px;margin:12px 0;background:white}.mj-card small{font-size:10px;color:#728066}.mj-card h3{margin:4px 0 9px;font-size:17px}.mj-card p{margin:5px 0;font-size:12px}.mj-card strong{font-size:12px}.mj-reasons{color:#667d47}.mj-card details{padding-top:8px;border-top:1px solid #eef0e9;margin-top:12px;font-size:12px}.mj-card details p{white-space:pre-wrap;overflow-wrap:anywhere}.mj-card summary{cursor:pointer}.mj-actions{display:flex;gap:10px;margin-top:10px;align-items:center}.mj-actions a{font-size:12px;color:#3c694f}.mj-time{display:block;text-align:right}.mj-prompts{display:flex;gap:6px;overflow:auto;padding:10px 17px}.mj-prompts button{white-space:nowrap;font-size:11px}.mj-panel form{display:flex;gap:8px;padding:8px 17px}.mj-panel input{flex:1;min-width:0;border:1px solid #d6dfd4;border-radius:14px;padding:12px;background:#fafbf7}.mj-panel form button,.mj-launch{background:#2b503f!important;color:white!important}.mj-panel footer{padding:8px 18px 16px;color:#7d8774;font-size:10px}.mj-error{color:#a1342c;background:#fff1e9;margin:0 18px;padding:8px 12px;font-size:12px}.mj-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.mj-floating{position:fixed;bottom:20px;right:20px;z-index:1000;display:flex;flex-direction:column-reverse;gap:10px;align-items:flex-end}.mj-floating .mj-panel{width:min(450px,calc(100vw - 32px));height:min(760px,calc(100dvh - 100px));min-height:0}@media(max-width:600px){.mj-panel{height:85dvh;border-radius:16px}.mj-panel header{padding:16px}.mj-panel h2{font-size:18px}.mj-floating{bottom:16px;right:16px}}
+diff --git a/src/service/types.ts b/src/service/types.ts
+new file mode 100644
+index 0000000..1ca0dd7
+--- /dev/null
++++ b/src/service/types.ts
+@@ -0,0 +1,6 @@
++export interface Context { areas?:string[]; area?:string; category?:string; exclude_category?:string; max_price?:number; indoor?:boolean; from?:string; to?:string; preferences?:string[]; use_bookmarks?:boolean }
++export interface Event { id:string; title:string; category:string; area:string; venue:string; address:string; start_date:string; end_date:string; price:number|null; is_free:boolean|null; indoor:boolean|null; description:string; fee_text:string; homepage_url:string; source:string; updated_at:string }
++export interface Reply { message:string; context:Context; recommendations:{event:Event;reasons:string[]}[]; total:number; as_of:string; engine:string; notice?:string }
++export interface History { context:Context; version:number; exchanges:{question:string;response:Reply}[] }
++export interface Status { ready:boolean; event_count:number; engine:string; source:string }
++export interface ChatApi { history():Promise<History>; status():Promise<Status>; send(message:string,id:string):Promise<Reply>; clear():Promise<unknown> }
